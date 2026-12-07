@@ -1,5 +1,4 @@
 import * as lib from '../src/index.js'
-import * as env from './env.js'
 
 export const algs = [
   'PS256',
@@ -16,16 +15,13 @@ export const algs = [
 ]
 export const fails: string[] = []
 
-if (
-  env.isBun ||
-  env.isDeno ||
-  (env.isNode && env.isNodeVersionAtLeast(24, 7)) ||
-  (env.isElectron && env.isNodeVersionAtLeast(24, 18)) ||
-  (env.isBlink && env.isBrowserVersionAtLeast(155))
-) {
-  algs.push('ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87')
-} else {
-  fails.push('ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87')
+for (const alg of ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']) {
+  // @ts-ignore
+  if (SubtleCrypto.supports?.('generateKey', alg)) {
+    algs.push(alg)
+  } else {
+    fails.push(alg)
+  }
 }
 
 export const keys = algs.reduce(
