@@ -212,19 +212,19 @@ test('validateJwtAuthResponse() - alg defined', async () => {
   )
 })
 
-test('validateJwtAuthResponse() - alg default', async () => {
+test('validateJwtAuthResponse() - no algorithm metadata', async () => {
   const tIssuer: lib.AuthorizationServer = {
     ...issuer,
     jwks_uri: endpoint('jwks'),
   }
-  const kp = context.RS256
+  const kp = context.ES256
 
   const response = await new jose.SignJWT({
     iss: issuer.issuer,
     aud: client.client_id,
   })
     .setExpirationTime('30s')
-    .setProtectedHeader({ alg: 'RS256' })
+    .setProtectedHeader({ alg: 'ES256' })
     .sign(kp.privateKey)
   const params = new URLSearchParams({ response })
   await assert.doesNotReject(
@@ -247,9 +247,9 @@ test('validateJwtAuthResponse() - alg mismatches', async () => {
       .setProtectedHeader({ alg: 'ES256' })
       .sign(context.ES256.privateKey)
     const params = new URLSearchParams({ response })
-    await assert.rejects(lib.validateJwtAuthResponse(tIssuer, client, params, lib.expectNoState), {
-      message: 'unexpected JWT "alg" header parameter',
-    })
+    await assert.doesNotReject(
+      lib.validateJwtAuthResponse(tIssuer, client, params, lib.expectNoState),
+    )
   }
 
   {

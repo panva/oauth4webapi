@@ -91,6 +91,32 @@ for (const [name, validate] of [
   ['code id_token', lib.validateCodeIdTokenResponse],
   ['detached signature', lib.validateDetachedSignatureResponse],
 ] as const) {
+  test(`${name} validates signatures without algorithm metadata`, async () => {
+    const token = await idToken(context.ES256.privateKey, 'subject', true)
+    const params = new URLSearchParams({ code: 'code', id_token: token })
+    const result = await validate(as, client, params, 'nonce')
+    assert.strictEqual(result.get('code'), 'code')
+
+    await assert.rejects(
+      validate(
+        { ...as, id_token_signing_alg_values_supported: ['RS256'] },
+        client,
+        params,
+        'nonce',
+      ),
+      { code: lib.INVALID_RESPONSE, message: 'unexpected JWT "alg" header parameter' },
+    )
+    await assert.rejects(
+      validate(
+        as,
+        client,
+        new URLSearchParams({ code: 'code', id_token: mangleJwtSignature(token) }),
+        'nonce',
+      ),
+      { code: lib.INVALID_RESPONSE, message: 'JWT signature verification failed' },
+    )
+  })
+
   test(`${name} validates required ID Token claims`, async () => {
     for (const subject of invalidStrings) {
       const token = await idToken(context.ES256.privateKey, subject, true)

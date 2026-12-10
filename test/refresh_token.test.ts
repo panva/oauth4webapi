@@ -381,7 +381,7 @@ test('processRefreshTokenResponse() with an ID Token (alg specified)', async () 
   )
 })
 
-test('processRefreshTokenResponse() with an ID Token (alg default)', async () => {
+test('processRefreshTokenResponse() with an ID Token (no algorithm metadata)', async () => {
   const tIssuer: lib.AuthorizationServer = { ...issuer, jwks_uri: endpoint('jwks') }
 
   await assert.doesNotReject(
@@ -406,10 +406,10 @@ test('processRefreshTokenResponse() with an ID Token (alg default)', async () =>
   )
 })
 
-test('processRefreshTokenResponse() with an ID Token (alg mismatches)', async () => {
+test('processRefreshTokenResponse() with an ID Token (alg pinning)', async () => {
   const tIssuer: lib.AuthorizationServer = { ...issuer, jwks_uri: endpoint('jwks') }
 
-  await assert.rejects(
+  await assert.doesNotReject(
     lib.processRefreshTokenResponse(
       tIssuer,
       client,
@@ -428,12 +428,9 @@ test('processRefreshTokenResponse() with an ID Token (alg mismatches)', async ()
         }),
       ),
     ),
-    {
-      message: 'unexpected JWT "alg" header parameter',
-    },
   )
 
-  await assert.rejects(
+  await assert.doesNotReject(
     lib.processRefreshTokenResponse(
       {
         ...tIssuer,
@@ -455,9 +452,6 @@ test('processRefreshTokenResponse() with an ID Token (alg mismatches)', async ()
         }),
       ),
     ),
-    {
-      message: 'unexpected JWT "alg" header parameter',
-    },
   )
 
   await assert.rejects(

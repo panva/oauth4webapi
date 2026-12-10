@@ -959,16 +959,17 @@ export interface Client {
   client_id: string
   /**
    * JWS `alg` algorithm required for signing the ID Token issued to this Client. When not
-   * configured the default is to allow only algorithms listed in
+   * configured, algorithm checks are only performed when validating the signature. Signature
+   * validation uses
    * {@link AuthorizationServer.id_token_signing_alg_values_supported `as.id_token_signing_alg_values_supported`}
-   * and fall back to `RS256` when the authorization server metadata is not set.
+   * when set.
    */
   id_token_signed_response_alg?: string
   /**
-   * JWS `alg` algorithm required for signing authorization responses. When not configured the
-   * default is to allow only algorithms listed in
+   * JWS `alg` algorithm required for signing authorization responses. When not configured,
+   * signature validation uses
    * {@link AuthorizationServer.authorization_signing_alg_values_supported `as.authorization_signing_alg_values_supported`}
-   * and fall back to `RS256` when the authorization server metadata is not set.
+   * when set.
    */
   authorization_signed_response_alg?: string
   /**
@@ -977,17 +978,17 @@ export interface Client {
    */
   require_auth_time?: boolean
   /**
-   * JWS `alg` algorithm REQUIRED for signing UserInfo Responses. When not configured the default is
-   * to allow only algorithms listed in
+   * JWS `alg` algorithm REQUIRED for signing UserInfo Responses. When not configured, algorithm
+   * checks are only performed when validating the signature. Signature validation uses
    * {@link AuthorizationServer.userinfo_signing_alg_values_supported `as.userinfo_signing_alg_values_supported`}
-   * and fail otherwise.
+   * when set.
    */
   userinfo_signed_response_alg?: string
   /**
-   * JWS `alg` algorithm REQUIRED for signed introspection responses. When not configured the
-   * default is to allow only algorithms listed in
+   * JWS `alg` algorithm REQUIRED for signed introspection responses. When not configured, algorithm
+   * checks are only performed when validating the signature. Signature validation uses
    * {@link AuthorizationServer.introspection_signing_alg_values_supported `as.introspection_signing_alg_values_supported`}
-   * and fall back to `RS256` when the authorization server metadata is not set.
+   * when set.
    */
   introspection_signed_response_alg?: string
   /**
@@ -3546,12 +3547,7 @@ export async function processUserInfoResponse(
   if (getContentType(response) === 'application/jwt') {
     const { claims, jwt } = await validateJwt(
       await response.text(),
-      checkSigningAlgorithm.bind(
-        undefined,
-        client.userinfo_signed_response_alg,
-        as.userinfo_signing_alg_values_supported,
-        undefined,
-      ),
+      checkSigningAlgorithm.bind(undefined, client.userinfo_signed_response_alg, undefined),
       getClockSkew(client),
       getClockTolerance(client),
       options?.[jweDecrypt],
@@ -3559,7 +3555,7 @@ export async function processUserInfoResponse(
       .then(validateOptionalAudience.bind(undefined, client.client_id))
       .then(validateOptionalIssuer.bind(undefined, as))
 
-    jwtRefs.set(response, jwt)
+    jwtRefs.set(response, { jwt, alg: client.userinfo_signed_response_alg, type: 'userinfo' })
     json = claims
   } else {
     if (client.userinfo_signed_response_alg) {
@@ -3700,7 +3696,14 @@ export async function refreshTokenGrantRequest(
 }
 
 const idTokenClaims = new WeakMap<TokenEndpointResponse, IDToken>()
-const jwtRefs = new WeakMap<Response, string>()
+const jwtRefs = new WeakMap<
+  Response,
+  {
+    jwt: string
+    alg: string | undefined
+    type: 'id_token' | 'userinfo' | 'introspection'
+  }
+>()
 
 /**
  * Returns validated ID Token claims from a processed {@link TokenEndpointResponse}, or `undefined`
@@ -3737,7 +3740,7 @@ export function getValidatedIdTokenClaims(ref: TokenEndpointResponse): IDToken |
 export interface ValidateSignatureOptions extends HttpRequestOptions<'GET'>, JWKSCacheOptions {}
 
 /**
- * Validates the JWS signature of a processed JWT response body or ID Token.
+ * Validates the JWS algorithm and signature of a processed JWT response body or ID Token.
  *
  * > [!NOTE]\
  * > Validating signatures of JWTs received via direct communication between the Client and a
@@ -3770,16 +3773,20 @@ export async function validateApplicationLevelSignature(
 ): Promise<void> {
   assertAs(as)
 
-  if (!jwtRefs.has(ref)) {
+  const jwtRef = jwtRefs.get(ref)
+  if (!jwtRef) {
     throw CodedTypeError(
       '"ref" does not contain a processed JWT Response to verify the signature of',
       ERR_INVALID_ARG_VALUE,
     )
   }
 
-  const { 0: protectedHeader, 1: payload, 2: encodedSignature } = jwtRefs.get(ref)!.split('.')
+  const { jwt, alg, type } = jwtRef
+  const { 0: protectedHeader, 1: payload, 2: encodedSignature } = jwt.split('.')
 
   const header: CompactJWSHeaderParameters = JSON.parse(buf(b64u(protectedHeader)))
+
+  checkSigningAlgorithm(alg, as[`${type}_signing_alg_values_supported`], header)
 
   if (header.alg.startsWith('HS')) {
     throw new UnsupportedOperationError('unsupported JWS algorithm', { cause: { alg: header.alg } })
@@ -3871,7 +3878,7 @@ async function processGenericAccessTokenResponse(
     validateIdTokenAuthorizedParty(client, claims)
     validateIdTokenAuthTimeClaim(claims)
 
-    jwtRefs.set(response, jwt)
+    jwtRefs.set(response, { jwt, alg: client.id_token_signed_response_alg, type: 'id_token' })
     idTokenClaims.set(json, claims as IDToken)
   }
 
@@ -4170,14 +4177,14 @@ function validateIdTokenClaims(
   idToken: string,
   requiredClaims: (keyof typeof jwtClaimNames)[],
   decryptFn: JweDecryptFunction | undefined,
+  checkSignature = false,
 ) {
   return validateJwt(
     idToken,
     checkSigningAlgorithm.bind(
       undefined,
       client.id_token_signed_response_alg,
-      as.id_token_signing_alg_values_supported,
-      'RS256',
+      checkSignature ? as.id_token_signing_alg_values_supported : undefined,
     ),
     getClockSkew(client),
     getClockTolerance(client),
@@ -5015,12 +5022,7 @@ export async function processIntrospectionResponse(
     assertReadableResponse(response)
     const { claims, jwt } = await validateJwt(
       await response.text(),
-      checkSigningAlgorithm.bind(
-        undefined,
-        client.introspection_signed_response_alg,
-        as.introspection_signing_alg_values_supported,
-        'RS256',
-      ),
+      checkSigningAlgorithm.bind(undefined, client.introspection_signed_response_alg, undefined),
       getClockSkew(client),
       getClockTolerance(client),
       options?.[jweDecrypt],
@@ -5030,7 +5032,11 @@ export async function processIntrospectionResponse(
       .then(validateIssuer.bind(undefined, as))
       .then(validateAudience.bind(undefined, client.client_id))
 
-    jwtRefs.set(response, jwt)
+    jwtRefs.set(response, {
+      jwt,
+      alg: client.introspection_signed_response_alg,
+      type: 'introspection',
+    })
     if (!isJsonObject(claims.token_introspection)) {
       throw OPE('JWT "token_introspection" claim must be a JSON object', INVALID_RESPONSE, {
         claims,
@@ -5306,6 +5312,7 @@ async function validateJwt(
     throw OPE('JWT Header must be a top level object', INVALID_RESPONSE, jws)
   }
 
+  assertString(header.alg, 'JWT "alg" header parameter', INVALID_RESPONSE, { header })
   checkAlg(header)
   if (header.crit !== undefined) {
     throw new UnsupportedOperationError('no JWT "crit" header parameter extensions are supported', {
@@ -5426,7 +5433,6 @@ export async function validateJwtAuthResponse(
       undefined,
       client.authorization_signed_response_alg,
       as.authorization_signing_alg_values_supported,
-      'RS256',
     ),
     getClockSkew(client),
     getClockTolerance(client),
@@ -5715,6 +5721,7 @@ async function validateHybridResponse(
     id_token,
     requiredClaims,
     options?.[jweDecrypt],
+    true,
   )
 
   const clockSkew = getClockSkew(client)
@@ -5774,14 +5781,11 @@ async function validateHybridResponse(
 }
 
 /**
- * If configured must be the configured one (client), if not configured must be signalled by the
- * issuer to be supported (issuer), if not signalled may be a default fallback, otherwise its a
- * failure
+ * Client configuration takes precedence over authorization server metadata.
  */
 function checkSigningAlgorithm(
   client: string | string[] | undefined,
   issuer: string[] | undefined,
-  fallback: string | string[] | typeof supported | undefined,
   header: CompactJWSHeaderParameters,
 ) {
   if (client !== undefined) {
@@ -5803,31 +5807,7 @@ function checkSigningAlgorithm(
         reason: 'authorization server metadata',
       })
     }
-    return
   }
-
-  if (fallback !== undefined) {
-    if (
-      typeof fallback === 'string'
-        ? header.alg !== fallback
-        : typeof fallback === 'function'
-          ? !fallback(header.alg)
-          : !fallback.includes(header.alg)
-    ) {
-      throw OPE('unexpected JWT "alg" header parameter', INVALID_RESPONSE, {
-        header,
-        expected: fallback,
-        reason: 'default value',
-      })
-    }
-    return
-  }
-
-  throw OPE(
-    'missing client or server configuration to verify used JWT "alg" header parameter',
-    undefined,
-    { client, issuer, fallback },
-  )
 }
 
 /**
@@ -6370,7 +6350,10 @@ async function validateDPoP(
   const clockSkew = getClockSkew(options)
   const proof = await validateJwt(
     headerValue,
-    checkSigningAlgorithm.bind(undefined, options?.signingAlgorithms, undefined, supported),
+    (header) => {
+      checkSigningAlgorithm(options?.signingAlgorithms, undefined, header)
+      checkSupportedJwsAlg(header)
+    },
     clockSkew,
     getClockTolerance(options),
     undefined,
@@ -6537,7 +6520,10 @@ export async function validateJwtAccessToken(
 
   const { claims, header } = await validateJwt(
     accessToken,
-    checkSigningAlgorithm.bind(undefined, options?.signingAlgorithms, undefined, supported),
+    (header) => {
+      checkSigningAlgorithm(options?.signingAlgorithms, undefined, header)
+      checkSupportedJwsAlg(header)
+    },
     getClockSkew(options),
     getClockTolerance(options),
     undefined,

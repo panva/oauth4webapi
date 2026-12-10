@@ -234,30 +234,25 @@ test('processUserInfoResponse() - jwt (alg defined)', async () => {
   })
 })
 
-test('processUserInfoResponse() - jwt (alg default)', async () => {
+test('processUserInfoResponse() - jwt (no alg pin)', async () => {
   const tIssuer: lib.AuthorizationServer = {
     ...issuer,
     jwks_uri: endpoint('jwks'),
   }
   const kp = context.RS256
 
-  await assert.rejects(
-    async () => {
-      const response = getResponse(
-        await new jose.SignJWT({ sub: 'urn:example:subject' })
-          .setProtectedHeader({ alg: 'RS256' })
-          .sign(kp.privateKey),
-        { headers: new Headers({ 'content-type': 'application/jwt' }) },
-      )
-      await lib.processUserInfoResponse(tIssuer, client, 'urn:example:subject', response)
-    },
-    {
-      message: 'missing client or server configuration to verify used JWT "alg" header parameter',
-    },
-  )
+  await assert.doesNotReject(async () => {
+    const response = getResponse(
+      await new jose.SignJWT({ sub: 'urn:example:subject' })
+        .setProtectedHeader({ alg: 'RS256' })
+        .sign(kp.privateKey),
+      { headers: new Headers({ 'content-type': 'application/jwt' }) },
+    )
+    await lib.processUserInfoResponse(tIssuer, client, 'urn:example:subject', response)
+  })
 })
 
-test('processUserInfoResponse() - alg mismatches', async () => {
+test('processUserInfoResponse() - alg pinning', async () => {
   const tIssuer: lib.AuthorizationServer = {
     ...issuer,
     jwks_uri: endpoint('jwks'),
@@ -281,26 +276,23 @@ test('processUserInfoResponse() - alg mismatches', async () => {
     { message: 'unexpected JWT "alg" header parameter' },
   )
 
-  await assert.rejects(
-    async () => {
-      const response = getResponse(
-        await new jose.SignJWT({ sub: 'urn:example:subject' })
-          .setProtectedHeader({ alg: 'ES256' })
-          .sign(context.ES256.privateKey),
-        { headers: new Headers({ 'content-type': 'application/jwt' }) },
-      )
-      await lib.processUserInfoResponse(
-        {
-          ...tIssuer,
-          userinfo_signing_alg_values_supported: ['RS256'],
-        },
-        client,
-        'urn:example:subject',
-        response,
-      )
-    },
-    { message: 'unexpected JWT "alg" header parameter' },
-  )
+  await assert.doesNotReject(async () => {
+    const response = getResponse(
+      await new jose.SignJWT({ sub: 'urn:example:subject' })
+        .setProtectedHeader({ alg: 'ES256' })
+        .sign(context.ES256.privateKey),
+      { headers: new Headers({ 'content-type': 'application/jwt' }) },
+    )
+    await lib.processUserInfoResponse(
+      {
+        ...tIssuer,
+        userinfo_signing_alg_values_supported: ['RS256'],
+      },
+      client,
+      'urn:example:subject',
+      response,
+    )
+  })
 
   await assert.rejects(
     async () => {
